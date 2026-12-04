@@ -10,7 +10,7 @@ const Vs = (() => {
   const lsGet = (k, d) => { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch (e) { return d; } };
   const lsSet = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { } };
   const nick = () => lsGet('vm-nick', '') || '';
-  let oppNick = '';
+  let oppNick = '', chat = [], rem = { mine: false, theirs: false }, swapNext = false, lastRx = 0, rtt = 0, hb = null, gone = false;
   const boardRec = (name, win, sf, ss) => { const b = lsGet('vm-vs-board', {}), r = b[name] || { w: 0, l: 0, sf: 0, ss: 0 }; if (win) r.w++; else r.l++; r.sf += sf; r.ss += ss; b[name] = r; lsSet('vm-vs-board', b); };
   const boardHTML = () => { const b = lsGet('vm-vs-board', {}), n = nick() || 'Tu'; let w = 0, l = 0; const rows = Object.keys(b).map(k => ({ k, ...b[k] })).sort((a, c) => (c.w - c.l) - (a.w - a.l) || (c.sf - c.ss) - (a.sf - a.ss)); rows.forEach(r => { w += r.w; l += r.l; }); if (!rows.length) return '<p class="muted small" style="margin-top:12px">Nessuna sfida giocata: la classifica compare dopo la prima partita.</p>'; return `<h3 style="margin-top:14px">Classifica sfide</h3><p class="muted small">${esc(n)}: ${w} vittorie, ${l} sconfitte. I tuoi risultati contro ciascun amico.</p>` + rows.map((r, i) => `<div class="prow"><span class="nm"><b>${i + 1}. ${esc(r.k)}</b><span class="muted small">V ${r.w} · S ${r.l} · set ${r.sf}-${r.ss}</span></span></div>`).join(''); };
   let mine = { lid: '', id: '', tac: 'bal', ready: false, career: false }, theirs = null, pending = [];
@@ -26,6 +26,14 @@ const Vs = (() => {
   const ICE = { config: { iceServers: [{ urls: 'stun:stun.l.google.com:19302' }, { urls: 'stun:global.stun.twilio.com:3478' }, { urls: ['turn:eu-0.turn.peerjs.com:3478', 'turn:us-0.turn.peerjs.com:3478'], username: 'peerjs', credential: 'peerjsp' }, { urls: ['turn:openrelay.metered.ca:80', 'turn:openrelay.metered.ca:443', 'turn:openrelay.metered.ca:443?transport=tcp'], username: 'openrelayproject', credential: 'openrelayproject' }] } };
   const send = m => { try { if (conn && conn.open) conn.send(m); } catch (e) { } };
 
+  /* ---------- chat, reazioni, rivincita, controllo della connessione ---------- */
+  (function () { const st = document.createElement('style'); st.textContent = '.vs-chat{margin-top:12px;border-top:1px solid var(--line);padding-top:8px}.vs-chat .msgs{max-height:110px;overflow:auto;font-size:13px;display:grid;gap:3px;margin-bottom:6px}.vs-chat .msgs b{color:var(--accent)}.vs-chat .row{gap:6px}.vs-chat input{flex:1;min-width:0;padding:8px 10px;border-radius:10px;border:1px solid var(--line);background:var(--panel);color:var(--ink)}.vs-react{position:fixed;left:10px;bottom:84px;z-index:40;display:flex;gap:6px}.vs-react button{border:1px solid var(--line);background:var(--panel);border-radius:999px;width:42px;height:42px;font-size:20px;cursor:pointer}.vs-bubble{position:fixed;left:50%;top:70px;transform:translateX(-50%);z-index:60;background:var(--navy);color:var(--on-navy,#fff);padding:8px 16px;border-radius:999px;font-size:16px;box-shadow:0 8px 24px -8px #000;animation:vsb 2.6s forwards}@keyframes vsb{0%{opacity:0;transform:translate(-50%,-10px)}12%{opacity:1;transform:translate(-50%,0)}80%{opacity:1}100%{opacity:0}}'; document.head.appendChild(st); })();
+  const chatHTML = () => `<div class="vs-chat"><div class="msgs" id="vsmsgs">${chat.slice(-8).map(c => `<div><b>${esc(c.n)}:</b> ${esc(c.m)}</div>`).join('') || '<span class="muted small">Scrivi un messaggio al tuo amico.</span>'}</div><div class="row"><input id="vs-msg" maxlength="80" placeholder="Scrivi…"><button class="btn" id="vs-send">Invia</button></div></div>`;
+  function sendChat() { const i = $('#vs-msg'); if (!i || !i.value.trim()) return; const m = i.value.trim().slice(0, 80); send({ t: 'chat', m, n: nick() }); chat.push({ n: 'Tu', m }); i.value = ''; refreshChat(); }
+  function refreshChat() { const e = $('#vsmsgs'); if (e) { e.innerHTML = chat.slice(-8).map(c => `<div><b>${esc(c.n)}:</b> ${esc(c.m)}</div>`).join(''); e.scrollTop = 1e6; } }
+  function bubble(t) { const b = document.createElement('div'); b.className = 'vs-bubble'; b.textContent = t; document.body.appendChild(b); setTimeout(() => b.remove(), 2700); }
+  function showReact(on) { let r = $('#vsreact'); if (!on) { if (r) r.remove(); return; } if (r) return; r = document.createElement('div'); r.id = 'vsreact'; r.className = 'vs-react'; r.innerHTML = ['👏', '🔥', '😅', '😮', '💪'].map(e => `<button data-vsr="${e}" aria-label="Reazione ${e}">${e}</button>`).join(''); document.body.appendChild(r); }
+  function startHb() { clearInterval(hb); lastRx = Date.now(); hb = setInterval(() => { if (!conn || !conn.open) return; send({ t: 'ping', ts: Date.now() }); if (Date.now() - lastRx > 15000) { const e = $('#vslog'); log('connessione instabile'); if (UI.match && UI.match.pvp && !UI.match.warned) { UI.match.warned = 1; toast('Connessione instabile…'); } } }, 4000); }
   function ensureEntry() {
     if ($('#vsentry')) return;
     const b = document.createElement('button'); b.id = 'vsentry'; b.className = 'btn vs-entry'; b.textContent = '⚔ Sfida un amico'; b.onclick = open; document.body.appendChild(b);
@@ -35,7 +43,7 @@ const Vs = (() => {
   /* ---------- finestra ---------- */
   function open() { if (UI.match) return; if (!$('#vsmodal')) { const d = document.createElement('div'); d.id = 'vsmodal'; d.className = 'vs-modal'; document.body.appendChild(d); } state = 'menu'; msg = ''; draw(); }
   function close() { const m = $('#vsmodal'); if (m) m.remove(); hangup(); state = 'closed'; }
-  function hangup() { clearTimeout(timer); try { if (conn) conn.close(); } catch (e) { } try { if (peer) peer.destroy(); } catch (e) { } conn = null; peer = null; theirs = null; pending = []; mine.ready = false; }
+  function hangup() { clearTimeout(timer); clearInterval(hb); showReact(false); chat = []; rem = { mine: false, theirs: false }; swapNext = false; gone = false; try { if (conn) conn.close(); } catch (e) { } try { if (peer) peer.destroy(); } catch (e) { } conn = null; peer = null; theirs = null; pending = []; mine.ready = false; }
   function teamOptions(lid, sel) { return (WORLD[lid] || []).slice().sort((a, b) => a.short.localeCompare(b.short)).map(t => `<option value="${esc(t.id)}" ${t.id === sel ? 'selected' : ''}>${esc(t.short)}</option>`).join(''); }
   function draw() {
     const m = $('#vsmodal'); if (!m) return; let h = '';
@@ -52,6 +60,7 @@ const Vs = (() => {
       <label>Tattica<select id="vs-tac">${TACS.map(([k, l]) => `<option value="${k}" ${k === mine.tac ? 'selected' : ''}>${l}</option>`).join('')}</select></label></div>`}
       <p class="small" style="margin:10px 0">Avversario: <b>${th ? esc(th.short) + ' · ' + esc((TACS.find(x => x[0] === theirs.tac) || [0, ''])[1]) + (theirs.career ? ' (squadra di carriera)' : '') : 'sta scegliendo…'}</b></p>
       <div class="row" style="gap:10px"><button class="btn ${mine.ready ? '' : 'primary'}" id="vs-ready">${mine.ready ? 'Pronto ✓ (modifica)' : 'Sono pronto'}</button>${role === 'host' ? `<button class="btn primary" id="vs-start" ${mine.ready && theirs && theirs.ready ? '' : 'disabled'}>Inizia partita</button>` : '<span class="muted small">Parte quando l\'host avvia.</span>'}</div>`;
+      h += chatHTML();
     } else if (state === 'error') h = `<h3>Qualcosa non va</h3><p class="small">${esc(msg)}</p>`;
     m.innerHTML = `<div class="vs-card card">${h}<p class="muted small" id="vslog" style="margin-top:10px;font-size:11px;opacity:.7">${esc(logs.join(' · '))}</p><div class="row" style="margin-top:14px;justify-content:space-between;align-items:center"><button class="btn" id="vs-close">${state === 'lobby' || state === 'wait' || state === 'connecting' ? 'Annulla' : 'Chiudi'}</button><span class="muted" style="font-size:11px;opacity:.6">versione ${VER}</span></div></div>`;
     bind();
@@ -65,7 +74,7 @@ const Vs = (() => {
     const cb = g('vs-car'); if (cb) cb.onchange = () => { mine.career = cb.checked; mine.ready = false; sendPick(); draw(); };
     const tc = g('vs-tac'); if (tc) tc.onchange = () => { mine.tac = tc.value; mine.ready = false; sendPick(); };
     on('vs-ready', () => { mine.ready = !mine.ready; sendPick(); draw(); });
-    on('vs-start', hostStart);
+    on('vs-start', () => hostStart(false)); on('vs-send', sendChat); const mi = g('vs-msg'); if (mi) mi.onkeydown = e => { if (e.key === 'Enter') sendChat(); }; refreshChat();
   }
   const hasCareer = () => typeof G !== 'undefined' && !!G && typeof myTeam === 'function';
   /* la squadra della carriera: rosa, formazione e tattica attuali */
@@ -114,13 +123,18 @@ const Vs = (() => {
     }; att();
   }
   function setConn(c) {
-    conn = c; watchIce(c);
+    conn = c; watchIce(c); startHb();
     c.on('data', onData);
-    c.on('close', () => { const M = UI.match; if (M && M.pvp && !M.done) { toast('L\'avversario si e\' disconnesso'); pvpFinish(M, true); } else if (state === 'lobby') fail('L\'avversario ha lasciato la stanza.'); });
+    c.on('close', () => { const M = UI.match; gone = true; if (M && M.pvp && M.done) { const b = $('[data-act="vsrem"]'); if (b) { b.disabled = true; b.textContent = 'L\'amico è uscito'; } } else if (M && M.pvp && !M.done) { toast('L\'avversario si e\' disconnesso'); pvpFinish(M, true); } else if (state === 'lobby') fail('L\'avversario ha lasciato la stanza.'); });
   }
   function onData(d) {
     if (!d || !d.t) return; const M = UI.match;
-    if (d.t === 'pick') { theirs = d.pick; if (d.nick) oppNick = String(d.nick).slice(0, 14); if (state === 'lobby') draw(); }
+    lastRx = Date.now();
+    if (d.t === 'ping') send({ t: 'pong', ts: d.ts }); else if (d.t === 'pong') { rtt = Date.now() - d.ts; const e = $('#vsrtt'); if (e) e.textContent = rtt + ' ms'; }
+    else if (d.t === 'chat') { chat.push({ n: String(d.n || oppNick || 'Amico').slice(0, 14), m: String(d.m || '').slice(0, 80) }); refreshChat(); if (!$('#vsmodal')) bubble((d.n || 'Amico') + ': ' + String(d.m || '').slice(0, 40)); }
+    else if (d.t === 'react') bubble((oppNick || 'Amico') + ' ' + String(d.e || '').slice(0, 4));
+    else if (d.t === 'rem') { rem.theirs = true; if (M && M.done) { const b = $('[data-act="vsrem"]'); if (b && !rem.mine) b.textContent = 'Rivincita (te l\'ha chiesta)'; } tryRematch(); }
+    else if (d.t === 'pick') { theirs = d.pick; if (d.nick) oppNick = String(d.nick).slice(0, 14); if (state === 'lobby') draw(); }
     else if (d.t === 'init' && role === 'guest') guestStart(d);
     else if (d.t === 'toReq' && M && M.pvp && role === 'host') callTimeout(M, 'a');
     else if ((d.t === 'go' || d.t === 'to') && M && M.pvp) M.pvp.q.push(d);
@@ -133,10 +147,10 @@ const Vs = (() => {
   function enter(M) {
     const m = $('#vsmodal'); if (m) m.remove();
     try { const o = UI.match; if (o) { cancelAnimationFrame(o.raf); if (typeof s3Dispose === 'function') s3Dispose(o); } document.querySelectorAll('#cv3').forEach(c => c.remove()); } catch (e) { }
-    UI.match = M; renderMatch();
+    rem = { mine: false, theirs: false }; showReact(true); UI.match = M; renderMatch();
     for (const s of ['[data-act=skip]', '[data-act=submodal]', '#vcpill']) { const e = $(s); if (e) e.remove(); }
   }
-  function hostStart() {
+  function hostStart(swap) {
     if (!(mine.ready && theirs && theirs.ready)) return;
     const cm = mine.career && hasCareer(), mp = cm ? careerPick() : null;
     const th = cm ? myTeam() : teamById(mine.id); if (!th) { fail('Squadra non trovata.'); return; }
@@ -147,17 +161,18 @@ const Vs = (() => {
       ta = { ...theirs.snap, players: theirs.players.map(p => PLAYER_INDEX[p.id]) };
     } else ta = teamById(theirs.id);
     if (!ta) { fail('Squadra non trovata.'); return; }
-    const lu = { h: cm ? mp.lu : autoLineup(th), a: theirs.career && theirs.lu ? theirs.lu : autoLineup(ta) }, tac = { h: cm ? mp.tac : mine.tac, a: theirs.tac };
-    const res = simMatch(th, ta, lu, tac, Math.random, true); res.rallies.forEach(r => { r.vc = null; });
-    const M = buildM(th, ta, lu, tac, res, 'h'); M.pvp = { role: 'host', q: [], sent: new Set() }; M.toLeft = { h: 2, a: 2 };
-    send({ t: 'init', home: snap(th), away: snap(ta), homePl: th.players.map(plain), awayPl: ta.players.map(plain), lu, tac, res: JSON.stringify(res, rep) });
+    const hLu = cm ? mp.lu : autoLineup(th), gLu = theirs.career && theirs.lu ? theirs.lu : autoLineup(ta), hTac = cm ? mp.tac : mine.tac, gTac = theirs.tac;
+    const home = swap ? ta : th, away = swap ? th : ta, lu = swap ? { h: gLu, a: hLu } : { h: hLu, a: gLu }, tac = swap ? { h: gTac, a: hTac } : { h: hTac, a: gTac };
+    const res = simMatch(home, away, lu, tac, Math.random, true); res.rallies.forEach(r => { r.vc = null; });
+    const M = buildM(home, away, lu, tac, res, swap ? 'a' : 'h'); M.pvp = { role: 'host', q: [], sent: new Set() }; M.toLeft = { h: 2, a: 2 };
+    send({ t: 'init', gs: swap ? 'h' : 'a', home: snap(home), away: snap(away), homePl: home.players.map(plain), awayPl: away.players.map(plain), lu, tac, res: JSON.stringify(res, rep) });
     enter(M);
   }
   function guestStart(d) {
-    backup = {}; for (const p of d.homePl.concat(d.awayPl)) { backup[p.id] = PLAYER_INDEX[p.id]; PLAYER_INDEX[p.id] = p; }
+    backup = backup || {}; for (const p of d.homePl.concat(d.awayPl)) { if (!(p.id in backup)) backup[p.id] = PLAYER_INDEX[p.id]; PLAYER_INDEX[p.id] = p; }
     const mk = (s, pl) => ({ ...s, players: pl.map(p => PLAYER_INDEX[p.id]) });
     const home = mk(d.home, d.homePl), away = mk(d.away, d.awayPl), res = JSON.parse(d.res, rev);
-    const M = buildM(home, away, d.lu, d.tac, res, 'a'); M.pvp = { role: 'guest', q: [], sent: new Set() }; M.toLeft = { h: 2, a: 2 };
+    const M = buildM(home, away, d.lu, d.tac, res, d.gs || 'a'); M.pvp = { role: 'guest', q: [], sent: new Set() }; M.toLeft = { h: 2, a: 2 };
     enter(M);
   }
 
@@ -196,9 +211,19 @@ const Vs = (() => {
     $('#ctl').innerHTML = ''; if (typeof Snd !== 'undefined') Snd.end(win && !abandoned);
     $('#feed').textContent = `Finale: ${M.home.short} ${res.hs}-${res.as} ${M.away.short}.`; $('#sets').textContent = `FINALE · ${res.hs}-${res.as}`;
     const last = res.sets[res.sets.length - 1]; if (last) { $('#sc-h').textContent = last[0]; $('#sc-a').textContent = last[1]; }
-    $('#sum').innerHTML = `<div class="card" style="margin-top:6px"><h3>${abandoned ? 'Partita interrotta' : win ? 'Hai vinto!' : 'Hai perso'} · ${mineS}-${thS}</h3><p class="sub" style="margin:8px 0 0">Sfida contro ${esc(opp.short)}. ${res.sets.map((s, i) => `Set ${i + 1}: ${s[0]}-${s[1]}`).join(' · ')}</p><div class="row" style="margin-top:14px"><button class="btn primary big" data-act="vsend">Esci</button></div></div>`;
+    $('#sum').innerHTML = `<div class="card" style="margin-top:6px"><h3>${abandoned ? 'Partita interrotta' : win ? 'Hai vinto!' : 'Hai perso'} · ${mineS}-${thS}</h3><p class="sub" style="margin:8px 0 0">Sfida contro ${esc(opp.short)}. ${res.sets.map((s, i) => `Set ${i + 1}: ${s[0]}-${s[1]}`).join(' · ')}</p><div class="row" style="margin-top:14px;gap:8px;flex-wrap:wrap">${abandoned || gone ? '' : '<button class="btn primary big" data-act="vsrem">Rivincita a campi invertiti</button>'}<button class="btn big" data-act="vsend">Esci</button></div></div>`;
   }
+  function tryRematch() {
+    if (!(rem.mine && rem.theirs) || role !== 'host') return;
+    rem = { mine: false, theirs: false }; swapNext = !swapNext; const M = UI.match; if (M) { cancelAnimationFrame(M.raf); if (typeof s3Dispose === 'function') s3Dispose(M); }
+    hostStart(swapNext);
+  }
+  document.addEventListener('click', e => {
+    const r = e.target.closest('[data-act="vsrem"]'); if (r) { e.stopPropagation(); rem.mine = true; send({ t: 'rem' }); r.disabled = true; r.textContent = rem.theirs ? 'Si parte…' : 'In attesa dell\'amico…'; tryRematch(); return; }
+    const x = e.target.closest('[data-vsr]'); if (x) { send({ t: 'react', e: x.dataset.vsr }); bubble('Tu ' + x.dataset.vsr); }
+  }, true);
   function leave() {
+    showReact(false);
     const M = UI.match; if (M) { cancelAnimationFrame(M.raf); if (typeof s3Dispose === 'function') s3Dispose(M); if (typeof Snd !== 'undefined') Snd.stop(); }
     if (backup) { for (const id in backup) { if (backup[id]) PLAYER_INDEX[id] = backup[id]; else delete PLAYER_INDEX[id]; } backup = null; }
     hangup(); UI.match = null; render(); window.scrollTo(0, 0);
