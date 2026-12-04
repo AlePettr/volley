@@ -333,6 +333,56 @@ function s3Build(M) {
   /* niente coni di luce: l'illuminazione sul campo resta omogenea */
   const lampMat = new THREE.MeshBasicMaterial({ color: 0xf2f6ff });
   for (let i = -3; i <= 3; i++) for (let j = -2; j <= 2; j++) { const l = new THREE.Mesh(new THREE.BoxGeometry(1.4, .12, .6), lampMat); l.position.set(j * 4.4, 23.9, i * 4); scene.add(l); }
+  if (HI && s3CM()) {
+    /* struttura del tetto e delle pareti: capriate, arcarecci, lampade appese, pilastri, fascia di finestre, ringhiere davanti alle tribune */
+    const BX = new THREE.BoxGeometry(1, 1, 1), Qt = new THREE.Quaternion(), Eu = new THREE.Euler();
+    const bm = (w, h, d, x, y, z, rz = 0, ry = 0) => ({ g: BX, m: new THREE.Matrix4().compose(new THREE.Vector3(x, y, z), Qt.clone().setFromEuler(Eu.set(0, ry, rz)), new THREE.Vector3(w, h, d)) });
+    const steel = new THREE.Color(AV.palx && AV.palx.steel ? AV.palx.steel : 0x4a4f58).multiplyScalar(.7), topY = x => (HI && AV.arch ? rY(x) : 23.8) - .25, dTr = 1.7;
+    const TR = [], seg = 4;
+    for (let z = -zW + 3; z <= zW - 2.9; z += 5.5) {
+      for (let x0 = -xW + .5; x0 < xW - .5; x0 += seg) {
+        const x1 = Math.min(x0 + seg, xW - .5), y0 = topY(x0), y1 = topY(x1), L = Math.hypot(x1 - x0, y1 - y0), a = Math.atan2(y1 - y0, x1 - x0), xm = (x0 + x1) / 2;
+        TR.push(bm(L, .22, .26, xm, (y0 + y1) / 2, z, a), bm(L, .18, .22, xm, (y0 + y1) / 2 - dTr, z, a), bm(.12, dTr, .14, x0, y0 - dTr / 2, z));
+        const dl = Math.hypot(x1 - x0, dTr);
+        TR.push(bm(dl, .1, .12, xm, (y0 + y1) / 2 - dTr / 2, z, ((Math.floor((x0 + xW) / seg) % 2) ? 1 : -1) * Math.atan2(dTr, x1 - x0) + a * .5));
+      }
+    }
+    for (let x = -xW + 3; x <= xW - 2.9; x += 6) TR.push(bm(.2, .2, 2 * zW - 1, x, topY(x) - .25, 0));
+    const strMesh = new THREE.Mesh(s3Merge(TR), new THREE.MeshLambertMaterial({ color: steel })); scene.add(strMesh);
+    /* lampade appese a due tiranti, al posto di quelle incollate al soffitto */
+    const lampGrp = S.hallLamps = [];
+    scene.children.forEach(o => { if (o.material === lampMat) lampGrp.push(o); }); lampGrp.forEach(o => { scene.remove(o); o.geometry.dispose(); });
+    const LM = [], LR = [];
+    for (let i = -3; i <= 3; i++) for (let j = -2; j <= 2; j++) { const x = j * 4.4, z = i * 4, y = topY(x) - dTr - .55; LM.push(bm(1.4, .12, .6, x, y, z)); for (const dx of [-.5, .5]) LR.push(bm(.03, topY(x) - dTr - y, .03, x + dx, (topY(x) - dTr + y) / 2, z)); }
+    scene.add(new THREE.Mesh(s3Merge(LM), lampMat)); scene.add(new THREE.Mesh(s3Merge(LR), new THREE.MeshLambertMaterial({ color: 0x20242c })));
+    /* pilastri e fascia di finestre sulle quattro pareti */
+    const colMat = new THREE.MeshLambertMaterial({ color: new THREE.Color(AV.wall || TH.wall[1]).multiplyScalar(.95) }), CO = [];
+    const PG = new THREE.PlaneGeometry(1, 1), pm = (w, h, x, y, z, ry) => ({ g: PG, m: new THREE.Matrix4().compose(new THREE.Vector3(x, y, z), Qt.clone().setFromEuler(Eu.set(0, ry, 0)), new THREE.Vector3(w, h, 1)) });
+    for (const sg of [-1, 1]) {   /* lesene piatte, a una faccia come le pareti: non coprono la vista da fuori */
+      for (let x = -xW + 3; x <= xW - 2.9; x += 7) CO.push(pm(.9, WH, x, WH / 2, sg * (zW - .04), sg > 0 ? Math.PI : 0));
+      for (let z = -zW + 3; z <= zW - 2.9; z += 7) CO.push(pm(.9, WH, sg * (xW - .04), WH / 2, z, sg > 0 ? -Math.PI / 2 : Math.PI / 2));
+    }
+    scene.add(new THREE.Mesh(s3Merge(CO), colMat));
+    if (!AV.windows) {
+      const wtex = s3TexHQ(512, 64, (c, w, h) => { c.fillStyle = '#16202e'; c.fillRect(0, 0, w, h); for (let x = 0; x < w; x += 64) { const g = c.createLinearGradient(0, 0, 0, h); g.addColorStop(0, '#bfd3e6'); g.addColorStop(1, '#8aa3bd'); c.fillStyle = g; c.fillRect(x + 4, 5, 56, h - 10); c.fillStyle = 'rgba(255,255,255,.18)'; c.fillRect(x + 8, 5, 10, h - 10); } });
+      wtex.wrapS = THREE.RepeatWrapping; wtex.repeat.set(1, 1);
+      const wy = Math.min(WH - 4, 19.5);
+      for (const sg of [-1, 1]) {
+        const a = new THREE.Mesh(new THREE.PlaneGeometry(2 * xW - 6, 2.4), new THREE.MeshBasicMaterial({ map: wtex, color: 0x9aa8b8 })); a.position.set(0, wy, sg * (zW - .08)); a.rotation.y = sg > 0 ? Math.PI : 0; scene.add(a);
+        const b = new THREE.Mesh(new THREE.PlaneGeometry(2 * zW - 6, 2.4), new THREE.MeshBasicMaterial({ map: wtex, color: 0x9aa8b8 })); b.position.set(sg * (xW - .08), wy, 0); b.rotation.y = sg > 0 ? -Math.PI / 2 : Math.PI / 2; scene.add(b);
+      }
+    }
+    /* ringhiere: parapetto davanti alla prima fila di ogni tribuna */
+    const RL = [], rail = new THREE.MeshLambertMaterial({ color: 0xaab2bc });
+    for (const q of capRec) {
+      const u = q.start - .12, y0 = Math.max(.25, .5 + q.h0 - .5 * q.dh), n = Math.max(2, Math.round(q.span / 2.5));
+      const P = (a, y, w, h, l) => q.axis === 'x' ? bm(.05, h, l, q.sign * u, y, a) : bm(l, h, .05, a, y, q.sign * u);
+      RL.push(P(q.centre, y0 + 1.02, 0, .05, q.span), P(q.centre, y0 + .55, 0, .04, q.span));
+      for (let k = 0; k <= n; k++) { const a = q.centre - q.span / 2 + q.span * k / n; RL.push(q.axis === 'x' ? bm(.05, 1.05, .05, q.sign * u, y0 + .52, a) : bm(.05, 1.05, .05, a, y0 + .52, q.sign * u)); }
+    }
+    if (RL.length) scene.add(new THREE.Mesh(s3Merge(RL), rail));
+  }
+
   if (TH.beams && !(HI && AV.arch)) for (let i = -4; i <= 4; i++) { const b = new THREE.Mesh(new THREE.BoxGeometry(2 * xW, .5, .35), new THREE.MeshLambertMaterial({ color: 0x0d1424 })); b.position.set(0, 23.6, i * 3.3); scene.add(b); }
 
   /* spettatori */
