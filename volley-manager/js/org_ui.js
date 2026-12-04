@@ -41,7 +41,7 @@
     if (k === "home") { UI.orgHome = 1; try { body = stats() + homeHTML(); } finally { UI.orgHome = 0; } }
     else if (k === "league") body = leagueHTML();
     else if (s === "rosa") body = squadHTML(); else if (s === "lineup") body = lineupHTML(); else if (s === "scout") body = scoutingHTML(); else if (s === "travel") body = travelHTML();
-    else if (s === "bilancio") body = finHTML(); else if (s === "soc") body = `<div class="card"><h3>Aspetto del menu</h3><p class="muted small" style="margin:4px 0 8px">Menu organizzato in sezioni, oppure il menu classico con tutte le schede in fila.</p><button class="btn" data-act="orgtoggle">Passa al menu classico</button></div>` + identityHTML() + saveCardHTML();
+    else if (s === "bilancio") body = finHTML(); else if (s === "soc") body = `<div class="card"><h3>Aspetto del menu</h3><p class="muted small" style="margin:4px 0 8px">Menu organizzato in sezioni, oppure il menu classico con tutte le schede in fila.</p><button class="btn" data-act="orgtoggle">Passa al menu classico</button></div<div class="card"><h3>Lega tra amici</h3><p class="muted small" style="margin:4px 0 8px">Campionato condiviso per 3-4 amici, con le partite giocate online.</p><button class="btn primary" onclick="Lega.open()">Apri la lega</button></div>` + identityHTML() + saveCardHTML();
     else body = bare(s);
     return `<h2 class="org-title">${S.l}</h2>${bar}${body}`;
   };

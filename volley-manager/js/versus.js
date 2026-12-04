@@ -10,6 +10,7 @@ const Vs = (() => {
   const lsGet = (k, d) => { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch (e) { return d; } };
   const lsSet = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { } };
   const nick = () => lsGet('vm-nick', '') || '';
+  let lm = null, started = false;
   let oppNick = '', chat = [], rem = { mine: false, theirs: false }, swapNext = false, lastRx = 0, rtt = 0, hb = null, gone = false;
   const boardRec = (name, win, sf, ss) => { const b = lsGet('vm-vs-board', {}), r = b[name] || { w: 0, l: 0, sf: 0, ss: 0 }; if (win) r.w++; else r.l++; r.sf += sf; r.ss += ss; b[name] = r; lsSet('vm-vs-board', b); };
   const boardHTML = () => { const b = lsGet('vm-vs-board', {}), n = nick() || 'Tu'; let w = 0, l = 0; const rows = Object.keys(b).map(k => ({ k, ...b[k] })).sort((a, c) => (c.w - c.l) - (a.w - a.l) || (c.sf - c.ss) - (a.sf - a.ss)); rows.forEach(r => { w += r.w; l += r.l; }); if (!rows.length) return '<p class="muted small" style="margin-top:12px">Nessuna sfida giocata: la classifica compare dopo la prima partita.</p>'; return `<h3 style="margin-top:14px">Classifica sfide</h3><p class="muted small">${esc(n)}: ${w} vittorie, ${l} sconfitte. I tuoi risultati contro ciascun amico.</p>` + rows.map((r, i) => `<div class="prow"><span class="nm"><b>${i + 1}. ${esc(r.k)}</b><span class="muted small">V ${r.w} · S ${r.l} · set ${r.sf}-${r.ss}</span></span></div>`).join(''); };
@@ -42,17 +43,26 @@ const Vs = (() => {
 
   /* ---------- finestra ---------- */
   function open() { if (UI.match) return; if (!$('#vsmodal')) { const d = document.createElement('div'); d.id = 'vsmodal'; d.className = 'vs-modal'; document.body.appendChild(d); } state = 'menu'; msg = ''; draw(); }
+  /* partita di campionato tra amici: la stanza e le squadre sono decise dal calendario della lega */
+  function openLeague(o) {
+    if (UI.match) return; hangup(); if (!$('#vsmodal')) { const d = document.createElement('div'); d.id = 'vsmodal'; d.className = 'vs-modal'; document.body.appendChild(d); }
+    lm = { code: o.code, myId: o.myId, oppId: o.oppId, onResult: o.onResult }; started = false; const t = teamById(o.myId);
+    mine = { lid: t.lid, id: o.myId, tac: 'bal', ready: false, career: false }; theirs = null; msg = '';
+    if (o.nick) lsSet('vm-nick', o.nick);
+    if (o.role === 'host') startHost(o.code); else startJoin(o.code);
+  }
   function close() { const m = $('#vsmodal'); if (m) m.remove(); hangup(); state = 'closed'; }
-  function hangup() { clearTimeout(timer); clearInterval(hb); showReact(false); chat = []; rem = { mine: false, theirs: false }; swapNext = false; gone = false; try { if (conn) conn.close(); } catch (e) { } try { if (peer) peer.destroy(); } catch (e) { } conn = null; peer = null; theirs = null; pending = []; mine.ready = false; }
+  function hangup() { lm = null; started = false; clearTimeout(timer); clearInterval(hb); showReact(false); chat = []; rem = { mine: false, theirs: false }; swapNext = false; gone = false; try { if (conn) conn.close(); } catch (e) { } try { if (peer) peer.destroy(); } catch (e) { } conn = null; peer = null; theirs = null; pending = []; mine.ready = false; }
   function teamOptions(lid, sel) { return (WORLD[lid] || []).slice().sort((a, b) => a.short.localeCompare(b.short)).map(t => `<option value="${esc(t.id)}" ${t.id === sel ? 'selected' : ''}>${esc(t.short)}</option>`).join(''); }
   function draw() {
     const m = $('#vsmodal'); if (!m) return; let h = '';
-    if (state === 'menu') h = `<h3>Sfida un amico</h3><p class="muted small">Due persone, due browser, una partita dal vivo. Serve internet. Una crea la stanza e passa il codice, l'altra lo inserisce.</p><div class="row" style="gap:10px;margin-top:12px"><button class="btn primary big" id="vs-host">Crea stanza</button></div><div class="row" style="gap:8px;margin-top:14px"><input id="vs-code" class="vs-in" placeholder="Codice stanza" maxlength="8" autocapitalize="characters"><button class="btn big" id="vs-join">Entra</button></div><label class="small" style="display:block;margin-top:14px">Il tuo nome in classifica<input id="vs-nick" class="vs-in" placeholder="Es. Ale" maxlength="14" value="${esc(nick())}" style="width:100%;margin-top:4px"></label>${boardHTML()}`;
+    if (state === 'menu') h = `<h3>Sfida un amico</h3><p class="muted small">Due persone, due browser, una partita dal vivo. Serve internet. Una crea la stanza e passa il codice, l'altra lo inserisce.</p><div class="row" style="gap:10px;margin-top:12px"><button class="btn primary big" id="vs-host">Crea stanza</button></div><div class="row" style="gap:10px;margin-top:10px"><button class="btn big" id="vs-lega">🏆 Lega tra amici (campionato condiviso)</button></div><div class="row" style="gap:8px;margin-top:14px"><input id="vs-code" class="vs-in" placeholder="Codice stanza" maxlength="8" autocapitalize="characters"><button class="btn big" id="vs-join">Entra</button></div><label class="small" style="display:block;margin-top:14px">Il tuo nome in classifica<input id="vs-nick" class="vs-in" placeholder="Es. Ale" maxlength="14" value="${esc(nick())}" style="width:100%;margin-top:4px"></label>${boardHTML()}`;
     else if (state === 'wait') h = code ? `<h3>Stanza creata</h3><p class="muted small">Passa questo codice al tuo amico:</p><div class="vs-code">${esc(code)}</div><p class="muted small">In attesa che si colleghi…</p>` : `<h3>Creo la stanza…</h3><p class="muted small">Mi collego al servizio di connessione.</p>`;
     else if (state === 'connecting') h = `<h3>Connessione…</h3><p class="muted small">Mi collego alla stanza ${esc(code)}.</p>`;
     else if (state === 'lobby') {
       const lg = leagues(); if (!mine.lid) mine.lid = lg[0]; if (!mine.id) mine.id = (WORLD[mine.lid][0] || {}).id;
       const th = theirs && theirs.ready ? (theirs.snap || teamById(theirs.id)) : null, cm = mine.career && hasCareer();
+      if (lm) { const me = teamById(lm.myId), op = teamById(lm.oppId); h = `<h3>Partita di campionato</h3><p class="small" style="margin:10px 0">${esc(role === 'host' ? me.short : op.short)} - ${esc(role === 'host' ? op.short : me.short)}. ${theirs && theirs.ready ? 'Si parte…' : 'In attesa che l\'altro sia pronto…'}</p>` + chatHTML(); m.innerHTML = `<div class="vs-card card">${h}<p class="muted small" id="vslog" style="font-size:11px;opacity:.7">${esc(logs.join(' · '))}</p><div class="row" style="margin-top:14px"><button class="btn" id="vs-close">Annulla</button></div></div>`; bind(); if (!mine.ready) { mine.ready = true; sendPick(); } if (role === 'host' && theirs && theirs.ready && !started) { started = true; setTimeout(() => hostStart(false), 900); } return; }
       h = `<h3>${role === 'host' ? 'Tu sei la squadra di casa' : 'Sei la squadra ospite'}</h3>
       ${hasCareer() ? `<label class="small" style="display:flex;gap:8px;align-items:center;margin-top:8px"><input type="checkbox" id="vs-car" ${cm ? 'checked' : ''}> Usa la mia squadra della carriera (${esc(myTeam().short)}, con rosa, formazione e tattica attuali)</label>` : ''}
       ${cm ? `<p class="small" style="margin:10px 0">Giochi con <b>${esc(myTeam().short)}</b>. Sfida amichevole: non cambia nulla nella tua carriera.</p>` : `<div class="vs-grid"><label>Campionato<select id="vs-lg">${lg.map(l => `<option value="${l}" ${l === mine.lid ? 'selected' : ''}>${esc(LEAGUES[l].name)}</option>`).join('')}</select></label>
@@ -67,6 +77,7 @@ const Vs = (() => {
   }
   function bind() {
     const g = id => document.getElementById(id), on = (id, fn) => { const e = g(id); if (e) e.onclick = fn; };
+    on('vs-lega', () => { close(); if (window.Lega) Lega.open(); });
     on('vs-close', close); on('vs-host', startHost); on('vs-join', () => startJoin((g('vs-code').value || '').trim().toUpperCase()));
     const nk = g('vs-nick'); if (nk) nk.oninput = () => lsSet('vm-nick', nk.value.trim().slice(0, 14));
     const lg = g('vs-lg'); if (lg) lg.onchange = () => { mine.lid = lg.value; mine.id = (WORLD[mine.lid][0] || {}).id; mine.ready = false; sendPick(); draw(); };
@@ -85,10 +96,10 @@ const Vs = (() => {
   /* ---------- connessione ---------- */
   function loadPeer(ok) { if (window.Peer) return ok(); const s = document.createElement('script'); s.src = PEER_SRC; s.onload = ok; s.onerror = () => fail('Non riesco a caricare il servizio di connessione. Controlla internet e riprova.'); document.head.appendChild(s); }
   const newCode = () => { const A = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; let c = ''; for (let i = 0; i < 5; i++) c += A[Math.floor(Math.random() * A.length)]; return c; };
-  function startHost() {
+  function startHost(fixed) {
     role = 'host'; code = ''; state = 'wait'; logs = []; draw();
     loadPeer(() => {
-      const id = newCode(); log('servizio: collegamento…');
+      const id = typeof fixed === 'string' ? fixed : newCode(); log('servizio: collegamento…');
       peer = new Peer('volleymgr-' + id, ICE);
       peer.on('open', () => { code = id; log('servizio ok'); draw(); });
       peer.on('disconnected', () => { log('servizio perso, riconnetto'); try { peer.reconnect(); } catch (e) { } });
@@ -104,7 +115,7 @@ const Vs = (() => {
     if (!c) return; role = 'guest'; code = c; state = 'connecting'; logs = []; draw();
     loadPeer(() => {
       log('servizio: collegamento…'); peer = new Peer(undefined, ICE);
-      peer.on('error', e => { log('errore ' + (e && e.type)); fail(e && e.type === 'peer-unavailable' ? 'Stanza non trovata: controlla il codice (e che l\'altra persona sia ancora in attesa).' : 'Errore di connessione: ' + (e && e.type || e)); });
+      peer.on('error', e => { log('errore ' + (e && e.type)); if (lm && e && e.type === 'peer-unavailable' && (lm.tries = (lm.tries || 0) + 1) < 40) { log('aspetto che l\'altro apra la stanza…'); try { peer.destroy(); } catch (x) { } peer = null; setTimeout(() => { if (lm && state === 'connecting') startJoin(c); }, 3000); return; } fail(e && e.type === 'peer-unavailable' ? 'Stanza non trovata: controlla il codice (e che l\'altra persona sia ancora in attesa).' : 'Errore di connessione: ' + (e && e.type || e)); });
       peer.on('open', () => {
         log('servizio ok, cerco la stanza ' + code); const cn = peer.connect('volleymgr-' + code, { reliable: true }); setConn(cn);
         clearTimeout(timer); timer = setTimeout(() => { if (state === 'connecting') fail('Ho trovato la stanza ma non riesco a stabilire la connessione diretta (rete o firewall). Provate sulla stessa rete Wi-Fi o disattivate la VPN, poi riprovate.'); }, 20000);
@@ -154,6 +165,7 @@ const Vs = (() => {
     if (!(mine.ready && theirs && theirs.ready)) return;
     const cm = mine.career && hasCareer(), mp = cm ? careerPick() : null;
     const th = cm ? myTeam() : teamById(mine.id); if (!th) { fail('Squadra non trovata.'); return; }
+    if (lm && theirs.id !== lm.oppId) { fail('L\'avversario non e\' quello previsto dal calendario.'); return; }
     const hid = th.id; if (hid === theirs.id) { toast('Scegliete due squadre diverse'); return; }
     let ta;
     if (theirs.career && theirs.snap) {
@@ -207,11 +219,11 @@ const Vs = (() => {
   function pvpFinish(M, abandoned) {
     M.done = true; const res = M.res, me = M.userSide, mineS = me === 'h' ? res.hs : res.as, thS = me === 'h' ? res.as : res.hs, win = mineS > thS;
     const opp = me === 'h' ? M.away : M.home;
-    if (!abandoned || win) boardRec(oppNick || 'Amico', win, mineS, thS);
+    if (lm) { if (!abandoned && M.pvp.role === 'host') { try { lm.onResult({ homeId: M.home.id, awayId: M.away.id, hs: res.hs, as: res.as, sets: res.sets }); } catch (e) { } } } else if (!abandoned || win) boardRec(oppNick || 'Amico', win, mineS, thS);
     $('#ctl').innerHTML = ''; if (typeof Snd !== 'undefined') Snd.end(win && !abandoned);
     $('#feed').textContent = `Finale: ${M.home.short} ${res.hs}-${res.as} ${M.away.short}.`; $('#sets').textContent = `FINALE · ${res.hs}-${res.as}`;
     const last = res.sets[res.sets.length - 1]; if (last) { $('#sc-h').textContent = last[0]; $('#sc-a').textContent = last[1]; }
-    $('#sum').innerHTML = `<div class="card" style="margin-top:6px"><h3>${abandoned ? 'Partita interrotta' : win ? 'Hai vinto!' : 'Hai perso'} · ${mineS}-${thS}</h3><p class="sub" style="margin:8px 0 0">Sfida contro ${esc(opp.short)}. ${res.sets.map((s, i) => `Set ${i + 1}: ${s[0]}-${s[1]}`).join(' · ')}</p><div class="row" style="margin-top:14px;gap:8px;flex-wrap:wrap">${abandoned || gone ? '' : '<button class="btn primary big" data-act="vsrem">Rivincita a campi invertiti</button>'}<button class="btn big" data-act="vsend">Esci</button></div></div>`;
+    $('#sum').innerHTML = `<div class="card" style="margin-top:6px"><h3>${abandoned ? 'Partita interrotta' : win ? 'Hai vinto!' : 'Hai perso'} · ${mineS}-${thS}</h3><p class="sub" style="margin:8px 0 0">Sfida contro ${esc(opp.short)}. ${res.sets.map((s, i) => `Set ${i + 1}: ${s[0]}-${s[1]}`).join(' · ')}</p><div class="row" style="margin-top:14px;gap:8px;flex-wrap:wrap">${abandoned || gone || lm ? '' : '<button class="btn primary big" data-act="vsrem">Rivincita a campi invertiti</button>'}<button class="btn big" data-act="vsend">Esci</button></div></div>`;
   }
   function tryRematch() {
     if (!(rem.mine && rem.theirs) || role !== 'host') return;
@@ -230,5 +242,5 @@ const Vs = (() => {
   }
   document.addEventListener('click', e => { if (e.target.closest('[data-act="vsend"]')) leave(); });
   if (typeof document !== 'undefined') { if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', ensureEntry); else ensureEntry(); }
-  return { open, gate, sendTimeout, request, pvpFinish };
+  return { open, openLeague, ICE, loadPeer, gate, sendTimeout, request, pvpFinish };
 })();

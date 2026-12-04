@@ -80,3 +80,4 @@ Mercato IA: i club non rilasciano piu' atlete verificate e non prendono svincola
 Grafica 3D piu' definita (v1030s): texture a risoluzione doppia (s3TexHQ), pallone e pubblico con piu' poligoni, ombre del sole 4096 su desktop, pixel ratio minimo 1.5 in HD.
 Palazzetto HD (v1030t): capriate e arcarecci sotto il tetto, lampade appese, lesene e fascia di finestre sulle pareti, ringhiere davanti alle tribune.
 Amichevoli online (v1030u): chat nella lobby, reazioni durante la partita, rivincita a campi invertiti, controllo connessione (ping).
+Lega tra amici (v1030v, js/lega.js): campionato condiviso per 3-4 amici con commissario, calendario andata/ritorno, partite giocate con la sfida online (Vs.openLeague), IA di contorno simulate. Apri da 'Sfida un amico' o da Club > Societa'.
